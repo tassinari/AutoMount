@@ -90,14 +90,23 @@ xcrun notarytool store-credentials "AutoMountNotary" \
 
 ## CI releases
 
-Pushing a `v*` tag builds, signs, notarizes and **publishes** a GitHub release
-with the DMG attached (`.github/workflows/release.yml`). It goes live as soon as
-the run finishes, so tag deliberately. Run the workflow manually first — Actions
-> Release > Run workflow — to check a build without tagging or publishing.
+Every PR merged into `main` starts the Release workflow, which builds, signs,
+notarizes and **publishes** a GitHub release with the DMG attached. No manual tag
+is needed. The workflow reserves the next patch version (for example `v1.0.11`
+after `v1.0.10`) on the exact merged commit. Its app build number is that commit's
+full-history commit count, passed explicitly to the build script. Force pushes
+and deletion of `main` are blocked, and all changes must go through a PR; no
+external approval is required, so the owner can merge their own PRs.
 
-A tag containing a hyphen (`v1.1.0-beta.1`, `v1.0.0-rc.2`) is marked a
-prerelease: it publishes, but does not become `releases/latest`, so the download
-link keeps pointing at the newest stable build.
+Version tags are reserved before building, with atomic creation and retries so
+simultaneous merges receive different versions. A failed build leaves its tag
+reserved; rerunning that workflow reuses the same version and build number.
+Tags created by Actions do not need to trigger another workflow: the same run
+builds and publishes the release. Release tags are no longer build triggers.
+
+To check a build without tagging or publishing, use Actions > Release > Run
+workflow and supply a version. Manual runs only upload a build artifact. The
+permanent download link continues to point to the latest published release.
 
 `Scripts/ci-keychain.sh` builds a throwaway keychain from repository secrets so
 `build-release.sh` runs unmodified on a runner, and deletes it afterwards.

@@ -1,12 +1,11 @@
 name: Release
 
-# Tagging v1.2.0 builds, signs, notarizes and publishes AutoMount-1.2.0.dmg.
-# Run it by hand first with workflow_dispatch to check the credentials without
-# creating a tag or a release.
+# Each merge to main reserves the next version tag, then builds and publishes.
+# Manual runs produce a test artifact without creating a tag or release.
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       version:
@@ -63,22 +62,12 @@ jobs:
           swift --version
           sw_vers
 
-      # A tag build takes its version from the tag (v1.2.0 -> 1.2.0); a manual
-      # run takes it from the input.
-      - name: Resolve version
+      - name: Resolve version and reserve release tag
         id: version
-        run: |
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          else
-            version="${{ inputs.version }}"
-          fi
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.]+)?$ ]]; then
-            echo "::error::'${version}' is not a valid version (expected 1.2.0)"
-            exit 1
-          fi
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "Building version ${version}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANUAL_VERSION: ${{ inputs.version }}
+        run: python3 Scripts/resolve-release.py
 
       - name: Set up signing credentials
         env:
@@ -120,7 +109,7 @@ jobs:
           AUTOMOUNT_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
           AUTOMOUNT_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          args=(--version "${{ steps.version.outputs.version }}")
+          args=(--version "${{ steps.version.outputs.version }}" --build "${{ steps.version.outputs.build }}")
           if [[ "${{ inputs.skip_notarize }}" == "true" ]]; then
             args+=(--skip-notarize)
           fi
@@ -156,7 +145,7 @@ jobs:
           # /releases/latest/download/AutoMount.dmg is a permanent link that
           # never has to be updated for a new version. The versioned file is
           # published too, so older releases stay individually addressable.
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
             cp "$dmg" "dist/AutoMount.dmg"
             echo "stable=dist/AutoMount.dmg" >> "$GITHUB_OUTPUT"
           fi
@@ -169,20 +158,19 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      # Only tags publish a release; manual runs stop at the artifact above.
+      # Merges publish a release; manual runs stop at the artifact above.
       - name: Publish release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           files: |
             ${{ steps.dmg.outputs.path }}
             ${{ steps.dmg.outputs.stable }}
-          # Tags publish immediately -- pushing a tag is the deliberate act.
-          # A tag containing a hyphen (v1.1.0-beta.1, -rc.2) is marked a
-          # prerelease instead, so it does not become /releases/latest and
-          # never displaces a stable build at the download link.
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: AutoMount ${{ steps.version.outputs.version }} (build ${{ steps.version.outputs.build }})
           draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: false
           generate_release_notes: true
 
       # Runs even on failure: the keychain holds a live Developer ID key.
